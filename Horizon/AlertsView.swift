@@ -4,12 +4,17 @@ struct AlertsView: View {
     let place: Place
     let forecast: Forecast?
     @ObservedObject var alerts: AlertCenter
-    @Environment(\.dismiss) var dismiss
     @Environment(\.openURL) var openURL
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Alerts").font(.largeTitle.weight(.black))
+                Spacer()
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await alerts.load(place) } }
+                    .labelStyle(.iconOnly).frame(width: 44, height: 44)
+            }.padding(.horizontal, 20)
             List {
                 Section {
                     if alerts.reportFor != place {
@@ -44,7 +49,7 @@ struct AlertsView: View {
                     Text(place.name)
                 } footer: {
                     Text("Official alerts cover U.S. National Weather Service areas. Times use your device’s time zone.")
-                }
+                }.listRowBackground(Color.black.opacity(0.27))
 
                 Section {
                     if let current = alerts.monitored {
@@ -72,7 +77,7 @@ struct AlertsView: View {
                 } header: { Text("Severe weather notifications") }
                 footer: {
                     Text("Horizon saves one fixed location for warnings and Severe or Extreme NWS bulletins. It checks while open and when iOS allows background refresh. Alerts may arrive late or be missed. Keep official emergency alerts on.")
-                }
+                }.listRowBackground(Color.black.opacity(0.27))
 
                 if let forecast {
                     Section {
@@ -84,16 +89,11 @@ struct AlertsView: View {
                         Text("Forecast timestamp \(Date(timeIntervalSince1970: forecast.current.time).formatted(date: .abbreviated, time: .shortened))")
                             .font(.footnote).foregroundStyle(.secondary)
                     } header: { Text("Open-Meteo outlook") }
-                    footer: { Text("Model forecast only. Check local authorities for official warnings.") }
+                    footer: { Text("Model forecast only. Check local authorities for official warnings.") }.listRowBackground(Color.black.opacity(0.27))
                 }
             }
-            .navigationTitle("Weather alerts")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await alerts.load(place) } }
-                }
-            }
+            .scrollContentBackground(.hidden)
+            .listStyle(.insetGrouped)
             .refreshable { await alerts.load(place) }
             .task(id: phase) { if phase == .active { await alerts.checkPermission() } }
         }
@@ -114,6 +114,7 @@ struct AlertsView: View {
                 Link("View at weather.gov ↗", destination: URL(string: "https://www.weather.gov/")!)
             }.padding()
         }
+        .background(LinearGradient(colors: forecast?.sky(nil).palette ?? [.indigo,.black], startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea())
         .navigationTitle("NWS bulletin").navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -5,15 +5,45 @@ import SwiftUI
 struct SkyScene: View {
     let sky: Sky
     let temperature: String
+    @AppStorage("puffLevel") private var puff = 0.8
+    @State private var expanded = false
+    @State private var reaction = 0
+    @State private var pointer = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                reaction += 1
+                withAnimation(reduced ? nil : .spring(duration: 0.44, bounce: 0.17)) {
+                    expanded.toggle()
+                }
+            } label: {
+                sculpture
+                    .aspectRatio(1.97, contentMode: .fit).frame(maxHeight: 252)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(LiftStyle(pointer: pointer))
+            .onHover { pointer = $0 }
+            .accessibilityLabel(temperature + ", " + sky.condition)
+            .accessibilityHint(expanded ? "Hide puff controls" : "Adjust puff print")
+            .accessibilityIdentifier("sculpture")
+            .sensoryFeedback(.impact(weight: .soft), trigger: reaction)
+            if expanded {
+                PuffControls().padding(.vertical, 10).weatherPanel()
+                    .transition(reduced ? .opacity : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))
+                    .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private var sculpture: some View {
         GeometryReader { proxy in
             let w = proxy.size.width
             let h = proxy.size.height
             let digits = temperature.filter { $0 != "°" }
-            let size = min(h * 0.81, w / (CGFloat(digits.count) * 0.74 + 0.83))
+            let size = min(h * 0.84, w * 0.75 / (CGFloat(digits.count) * 0.755 + 0.27))
             let right = w * 0.815
             ZStack {
                 TimelineView(.animation(minimumInterval: 1.0/24, paused: reduced || phase != .active)) { tick in
@@ -54,31 +84,94 @@ struct SkyScene: View {
                         Text(temperature).font(.system(size: size * 0.94, weight: .heavy, design: .rounded))
                     }
                 }
-                .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 14)
+                .shadow(color: Color.black.opacity(0.22), radius: 7 + puff * 5, x: 0, y: 5 + puff * 9)
                 .position(x: w*0.40,y: h*0.48)
                 WeatherArt(code: sky.code, day: sky.daylight)
                     .frame(width: min(w*0.42,h*0.86))
                     .rotationEffect(.degrees(sky.art == "sun" ? -9 : 0))
                     .shadow(color: Color.black.opacity(0.22), radius: 10, y: 10)
+                    .modifier(Pop(trigger: reaction, index: 3))
+                    .animation(reduced ? nil : .smooth(duration: 0.32), value: sky.art)
                     .position(x: right, y: h*0.59)
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(temperature)
+
     }
 
     private func numeralRow(digits: String, size: CGFloat, degree: UIImage) -> some View {
-        HStack(alignment: .top, spacing: -size * 0.032) {
-            ForEach(Array(digits.enumerated()), id: \.offset) { _, value in
-                if let image = RenderedArt.image(value == "-" ? "minus" : String(value)) {
-                    Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
+        HStack(alignment: .top, spacing: -size * (0.042 - 0.048 * puff)) {
+            ForEach(Array(digits.enumerated()), id: \.offset) { index, value in
+                let name = value == "-" ? "minus" : String(value)
+                if let image = RenderedArt.image(name) {
+                    glyph(name, fallback: image)
                         .frame(width: size * (value == "1" ? 0.59 : 0.738), height: size)
+                        .modifier(Pop(trigger: reaction, index: index))
                 }
             }
-            Image(uiImage: degree).renderingMode(.original).resizable().scaledToFit()
+            glyph("degree", fallback: degree)
+                .modifier(Pop(trigger: reaction, index: digits.count))
                 .frame(width: size * 0.43, height: size * 0.57)
                 .offset(x: -0.086*size, y: -0.083*size)
                 .frame(width: size*0.24, alignment: .leading)
+        }
+    }
+
+    private func glyph(_ name: String, fallback: UIImage) -> some View {
+        ZStack {
+            Image(uiImage: fallback).resizable().scaledToFit()
+            if let puffed = RenderedArt.image("puff_" + name) {
+                Image(uiImage: puffed).resizable().scaledToFit().opacity(puff)
+            }
+        }
+        .scaleEffect(0.95 + puff * 0.05)
+        .id(name).transition(.opacity)
+        .animation(reduced ? nil : .smooth(duration: 0.22), value: name)
+    }
+}
+
+struct PuffControls: View {
+    @AppStorage("puffLevel") private var puff = 0.8
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack {
+                Label("Puff print", systemImage: "cloud.fill")
+                Spacer()
+                Text(puff, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+            }.font(.headline)
+            Slider(value: $puff, in: 0...1).tint(.cyan).accessibilityLabel("Puff print")
+            HStack { Text("Soft"); Spacer(); Text("Extra puffy") }.font(.caption)
+        }
+    }
+}
+
+struct LiftStyle: ButtonStyle {
+    var pointer = false
+    var depth: CGFloat = 1
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration: Configuration) -> some View {
+        let raised = !reduced && (pointer || configuration.isPressed)
+        configuration.label
+            .scaleEffect(raised ? 1 + 0.035 * depth : 1)
+            .offset(y: raised ? -8 * depth : 0)
+            .brightness(configuration.isPressed ? 0.065 : 0)
+            .animation(reduced ? nil : .spring(duration: raised ? 0.19 : 0.38, bounce: raised ? 0.06 : 0.26), value: raised)
+    }
+}
+
+private struct Pop: ViewModifier {
+    let trigger: Int
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: CGFloat.zero, trigger: reduced ? 0 : trigger) { view, lift in
+            view.scaleEffect(x: 1 - lift * 0.032, y: 1 + lift * 0.055)
+                .rotationEffect(.degrees(Double(lift) * (index.isMultiple(of: 2) ? -4 : 4)))
+                .offset(y: -lift * 13)
+        } keyframes: { _ in
+            LinearKeyframe(CGFloat.zero, duration: Double(index) * 0.038)
+            CubicKeyframe(CGFloat(-0.34), duration: 0.07)
+            SpringKeyframe(CGFloat(1), duration: 0.21, spring: .bouncy)
+            SpringKeyframe(CGFloat.zero, duration: 0.39, spring: .bouncy)
         }
     }
 }

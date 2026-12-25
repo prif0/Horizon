@@ -17,11 +17,12 @@ struct Home: View {
     @AppStorage("fahrenheit") private var fahrenheit = Locale.current.measurementSystem == .us
     @State private var forecast: Forecast?
     @State private var problem: String?
-    enum Panel: String, Identifiable {
-        case radar, alerts, places, settings
-        var id: String { rawValue }
-    }
-    @State private var panel: Panel?
+    enum Panel: String { case weather, radar, alerts, places }
+    @State private var panel: Panel = .weather
+    @State private var settingsOpen = false
+    @AppStorage("puffLevel") private var puff = 0.8
+    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @StateObject private var alerts = AlertCenter.shared
     @State private var reload = 0
     @State private var preview: Int?
@@ -42,44 +43,23 @@ struct Home: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                header
-                if let forecast {
-                    ForecastView(data: forecast, fahrenheit: fahrenheit, problem: problem,
-                                 selected: $preview, bulletin: active.first,
-                                 openAlert: { panel = .alerts }, reload: { reload += 1 })
-                        .id(place.id)
-                        .environment(\.timeZone, forecast.zone)
-                } else if let problem {
-                    ContentUnavailableView {
-                        Label("Forecast unavailable", systemImage: "cloud.slash")
-                    } description: { Text(problem) } actions: {
-                        Button("Retry") { reload += 1 }.buttonStyle(.bordered)
-                    }
-                } else {
-                    Spacer()
-                    ProgressView("Loading forecast")
-                    Spacer()
+            ZStack {
+                LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea().animation(reduced ? nil : .smooth(duration: 0.6), value: palette)
+                weather
+                    .opacity(panel == .weather ? 1 : 0)
+                    .allowsHitTesting(panel == .weather)
+                    .accessibilityHidden(panel != .weather)
+                if panel != .weather {
+                    page.id(panel)
+                        .transition(reduced ? .opacity : .opacity.combined(with: .offset(y: 14)))
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom, spacing: 0) { dock }
-            .background {
-                LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .ignoresSafeArea()
-            }
             .foregroundStyle(.white)
             .tint(.white)
-            .sheet(item: $panel) { item in
-                Group {
-                    switch item {
-                    case .places: Cities(select: choose)
-                    case .radar: Radar(place: place)
-                    case .alerts: AlertsView(place: place, forecast: forecast, alerts: alerts)
-                    case .settings: settings
-                    }
-                }.tint(.cyan)
-            }
+            .sheet(isPresented: $settingsOpen) { settings.tint(.cyan) }
             .task(id: "\(place.id)-\(reload)") { await refresh() }
             .task(id: "\(place.id)-\(phase)-\(reload)") {
                 guard phase == .active else { return }
@@ -100,23 +80,69 @@ struct Home: View {
                 if value == .active, let forecast, Date().timeIntervalSince1970 - forecast.current.time > 1800 { reload += 1 }
             }
             .onOpenURL { url in
-                if let city = Place(link: url) { panel = nil; choose(city) }
+                if let city = Place(link: url) { settingsOpen = false; choose(city) }
             }
-            .onAppear { handleAlert() }
+            .onAppear {
+                handleAlert()
+                #if DEBUG && targetEnvironment(simulator)
+                if let page = ProcessInfo.processInfo.environment["HORIZON_PAGE"], let initial = Panel(rawValue: page) {
+                    panel = initial
+                }
+                #endif
+            }
             .onReceive(NotificationCenter.default.publisher(for: .showBulletin)) { _ in handleAlert() }
         }
+        .fontDesign(.rounded)
+        .fontWeight(puff > 0.88 ? .bold : puff > 0.45 ? .semibold : .regular)
         .preferredColorScheme(.dark)
+    }
+
+    private var weather: some View {
+        VStack(spacing: 0) {
+            header
+            if let forecast {
+                ForecastView(place: place, data: forecast, fahrenheit: fahrenheit, problem: problem,
+                             selected: $preview, bulletin: active.first,
+                             openAlert: { switchTo(.alerts) }, reload: { reload += 1 })
+                    .id(place.id).environment(\.timeZone, forecast.zone)
+            } else if let problem {
+                ContentUnavailableView {
+                    Label("Forecast unavailable", systemImage: "cloud.slash")
+                } description: { Text(problem) } actions: {
+                    Button("Retry") { reload += 1 }.buttonStyle(.bordered)
+                }
+            } else {
+                Spacer()
+                ProgressView("Loading forecast")
+                Spacer()
+            }
+        }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch panel {
+        case .weather: EmptyView()
+        case .places: Cities(place: place, select: choose)
+        case .radar: Radar(place: place)
+        case .alerts: AlertsView(place: place, forecast: forecast, alerts: alerts)
+        }
+    }
+
+    private func switchTo(_ destination: Panel) {
+        withAnimation(reduced ? nil : .spring(duration: 0.34, bounce: 0.11)) { panel = destination }
     }
 
     private func handleAlert() {
         if let location = AlertDelegate.openPlace {
             AlertDelegate.openPlace = nil
+            settingsOpen = false
             choose(location)
             panel = .alerts
         }
     }
 
     private func choose(_ selected: Place) {
+        switchTo(.weather)
         if selected != place {
             preview = nil
             forecast = nil
@@ -135,7 +161,7 @@ struct Home: View {
                 .background(.white.opacity(0.12), in: Circle())
                 .accessibilityHint("Change temperature and wind units")
             Spacer(minLength: 8)
-            Button { panel = .places } label: {
+            Button { switchTo(.places) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: place.name == "My location" ? "location.fill" : "mappin").font(.caption.bold())
                     Text(place.shortName).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.7)
@@ -143,7 +169,7 @@ struct Home: View {
                 }.frame(minHeight: 44)
             }.accessibilityHint("Select a city")
             Spacer(minLength: 8)
-            Button { panel = .settings } label: {
+            Button { settingsOpen = true } label: {
                 Image(systemName: "ellipsis").font(.headline.bold()).frame(width: 44,height: 44)
                     .background(.white.opacity(0.12), in: Circle())
             }.accessibilityLabel("Weather settings")
@@ -152,6 +178,7 @@ struct Home: View {
 
     private var dock: some View {
         HStack(spacing: 0) {
+            dockButton("Weather", "cloud.sun.fill", .weather)
             dockButton("Radar", "map.fill", .radar)
             dockButton("Alerts", active.isEmpty ? "bell.fill" : "exclamationmark.triangle.fill", .alerts)
                 .foregroundStyle(active.isEmpty ? Color.white : .yellow)
@@ -164,12 +191,17 @@ struct Home: View {
     }
 
     private func dockButton(_ text: String, _ icon: String, _ item: Panel) -> some View {
-        Button { panel = item } label: {
+        Button { switchTo(item) } label: {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.headline)
-                Text(text).font(.caption2.weight(.semibold))
+                Image(systemName: icon).font(.headline).symbolEffect(.bounce, value: !reduced && panel == item)
+                Text(text).font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.75)
             }.frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+                .background {
+                    if panel == item {
+                        Capsule().fill(.white.opacity(0.20)).matchedGeometryEffect(id: "current", in: highlight)
+                    }
+                }
+        }.buttonStyle(.plain).accessibilityAddTraits(panel == item ? .isSelected : [])
     }
 
     private var settings: some View {
@@ -184,6 +216,7 @@ struct Home: View {
                     Text("Sunset").tag("Paper")
                     Text("Ink").tag("Ink")
                 }
+                Section { PuffControls() }
                 Section("Widgets") {
                     Text("Add Horizon from the Home Screen or Lock Screen widget gallery. Edit each widget to choose its own city and units. Tap it to open that city.")
                 }
@@ -191,11 +224,11 @@ struct Home: View {
                     Text("Open Alerts to check official U.S. bulletins and turn on notifications for one place. iOS controls background refresh.")
                 }
                 Section {
-                    Text("City searches and forecasts use Open-Meteo. Alert checks send the selected coordinates to the National Weather Service. Radar uses Apple Maps and RainViewer.")
-                } footer: { Text("Horizon 2.0") }
+                    Text("City searches and forecasts use Open-Meteo. Alert checks send the selected coordinates to the National Weather Service. Radar uses Apple Maps, Iowa State IEM and RainViewer.")
+                } footer: { Text("Horizon 3.0") }
             }
             .navigationTitle("Weather settings")
-            .toolbar { Button("Done") { panel = nil } }
+            .toolbar { Button("Done") { settingsOpen = false } }
         }
     }
 
@@ -237,54 +270,89 @@ private struct DockGlass: ViewModifier {
 }
 
 struct Cities: View {
+    let place: Place
     let select: (Place) -> Void
     @State private var query = ""
     @State private var results: [Place] = []
     @State private var message: String?
     @StateObject private var position = Position()
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("saved") private var saved = Data()
+    @FocusState private var searching: Bool
     var recent: [Place] { (try? JSONDecoder().decode([Place].self, from: saved)) ?? [] }
 
+    private func save(_ cities: [Place]) {
+        saved = (try? JSONEncoder().encode(cities)) ?? saved
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                Text("Places").font(.largeTitle.weight(.black))
+                HStack {
+                    Image(systemName: "magnifyingglass")
+                    TextField("City or postal code", text: $query).focused($searching)
+                        .autocorrectionDisabled().submitLabel(.search)
+                    if !query.isEmpty {
+                        Button("Clear", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
+                    }
+                }.padding(.horizontal, 16).frame(minHeight: 52).background(.black.opacity(0.26), in: Capsule())
                 Button { position.locate() } label: {
                     Label(position.locating ? "Locating…" : "Use my location", systemImage: "location.fill")
+                        .frame(minHeight: 44)
                 }.disabled(position.locating)
                 if let error = position.error { Text(error) }
-                if let message { Text(message).foregroundStyle(.secondary) }
-                Section(query.isEmpty ? "Recent cities" : "Search results") {
-                    ForEach(query.isEmpty ? recent : results) { city in
-                        Button(city.name) {
-                            let cities = [city] + recent.filter { $0.id != city.id }
-                            saved = (try? JSONEncoder().encode(Array(cities.prefix(10)))) ?? saved
-                            select(city)
-                            dismiss()
-                        }
+                if let message { Text(message) }
+                if !query.isEmpty {
+                    ForEach(results) { city in
+                        row(city, result: true)
                     }
                 }
-                Text("Forecasts use Open-Meteo. Location is optional and rounded to about a kilometer. While Locus is active, your phone may report a simulated location.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            .navigationTitle("Places")
-            .searchable(text: $query, prompt: "City or postal code")
-            .toolbar { Button("Done") { dismiss() } }
-            .onChange(of: position.place) { _, city in
-                if let city { select(city); dismiss() }
-            }
-            .task(id: query) {
-                message = nil
-                results = []
-                guard query.count > 1 else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(320))
-                    let matches = try await Service.search(query)
-                    guard !Task.isCancelled else { return }
-                    results = matches
-                    if results.isEmpty { message = "No cities found." }
-                } catch { if !Task.isCancelled { message = "City search unavailable." } }
-            }
+                Text("Saved · \(recent.count)").weatherTitle()
+                if recent.isEmpty {
+                    Text("Search for a place and tap + to keep it here.").foregroundStyle(.white.opacity(0.85))
+                }
+                ForEach(recent) { city in row(city, result: false) }
+                Text("Forecasts use Open-Meteo. Your location is optional and rounded to about a kilometer. A simulated location may be reported while Locus is active.")
+                    .font(.footnote).foregroundStyle(.white.opacity(0.82))
+            }.padding(18).frame(maxWidth: 680).frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: position.place) { _, city in if let city { select(city) } }
+        .task(id: query) {
+            results = []
+            message = nil
+            guard query.count > 1 else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(320))
+                let matches = try await Service.search(query)
+                guard !Task.isCancelled else { return }
+                results = matches
+                if results.isEmpty { message = "No cities found." }
+            } catch { if !Task.isCancelled { message = "City search unavailable." } }
+        }
+    }
+
+    private func row(_ city: Place, result: Bool) -> some View {
+        let exists = recent.contains { $0.id == city.id }
+        return HStack {
+            Button {
+                if !exists { save([city] + recent) }
+                select(city)
+            } label: {
+                HStack {
+                    Image(systemName: city.id == place.id ? "checkmark.circle.fill" : "mappin")
+                        .foregroundStyle(.cyan)
+                    Text(city.name).multilineTextAlignment(.leading)
+                    Spacer()
+                }.frame(minHeight: 52).contentShape(Rectangle())
+            }.buttonStyle(LiftStyle(depth: 0.22))
+            Button {
+                save(result ? [city] + recent : recent.filter { $0.id != city.id })
+                if result { query = ""; searching = true }
+            } label: {
+                Image(systemName: result ? (exists ? "checkmark" : "plus.circle.fill") : "minus.circle")
+                    .font(.title3).frame(width: 44,height: 44)
+            }.disabled(result && exists).accessibilityLabel((result ? "Save " : "Remove ") + city.name)
+        }.padding(.top, 7).weatherPanel()
     }
 }

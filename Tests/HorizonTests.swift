@@ -62,6 +62,41 @@ final class HorizonUpgradeTests: XCTestCase {
         }
         for name in (0...9).map(String.init) + ["minus","degree"] {
             XCTAssertNotNil(RenderedArt.image(name)?.cgImage)
+            XCTAssertNotNil(RenderedArt.image("puff_" + name)?.cgImage)
         }
+    }
+}
+
+final class DayTests: XCTestCase {
+    func testTimeZonesAndAccumulation() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        for (month, day, hours) in [(3,8,23), (11,1,25), (6,1,24)] {
+            let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: day)))
+            let times = (0...hours*4).map { date.timeIntervalSince1970 + Double($0 * 900) }
+            let values = times.indices.map { Optional(Double($0)) }
+            let series = History.Series(time: times, temperature_2m: values, apparent_temperature: [],
+                                        wind_speed_10m: [], relative_humidity_2m: [], precipitation: values,
+                                        precipitation_probability: nil)
+            let history = History(hourly: series, minutely_15: series)
+            let points = history.points(day: date, calendar: calendar, now: date.addingTimeInterval(1000),
+                                        metric: .amount, quarter: true, imperial: false)
+            XCTAssertEqual(points.count, hours * 4)
+            XCTAssertEqual(points.first?.value, 1)
+            XCTAssertEqual(points.last?.value, Double(hours*4))
+            XCTAssertTrue(points[0].past)
+            XCTAssertFalse(points[1].past)
+            XCTAssertEqual(history.points(day: date, calendar: calendar, now: date, metric: .temperature,
+                                          quarter: true, imperial: false).first?.value, 0)
+            XCTAssertNil(history.points(day: date, calendar: calendar, now: date, metric: .chance,
+                                        quarter: false, imperial: false).first?.value)
+        }
+    }
+    func testUnitsAndRadar() {
+        XCTAssertEqual(Metric.amount.display(25.4, imperial: true), 1, accuracy: 0.0001)
+        XCTAssertEqual(Metric.temperature.display(-40, imperial: true), -40)
+        XCTAssertEqual(Radar.Frame.loop.count, 12)
+        XCTAssertEqual(Radar.Frame.loop.first?.path, "nexrad-n0q-m55m")
+        XCTAssertEqual(Radar.Frame.loop.last?.path, "nexrad-n0q")
     }
 }

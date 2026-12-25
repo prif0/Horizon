@@ -33,6 +33,7 @@ light(1,-5,0,120,4,(.46,.36,1))
 light(-4,1,-2,460,3,(1,.69,.36))
 def mat(name,col,rough=.31):
     a=b.data.materials.new(name);a.use_nodes=True
+    a.diffuse_color=(*col,1)
     shader=next(n for n in a.node_tree.nodes if n.type=='BSDF_PRINCIPLED')
     shader.inputs['Base Color'].default_value=(*col,1)
     shader.inputs['Roughness'].default_value=rough
@@ -141,12 +142,72 @@ def weather(name):
         if name=='fog':
             for i in range(3):capsule(-.24+(i%2)*.51,-.7-i*.42,.1,m.pi/2,1.25-i*.15,.14,cloud)
 names=sys.argv[sys.argv.index('--')+1:] or ['rain','sun','moon','suncloud','mooncloud','cloud','thunder','fog','snow',*'0123456789','minus','degree']
+# Build a self-contained studio. Each asset has its own camera and linked light rig.
+studio=s
+studio.use_fake_user=True
+studio.name='00 • Horizon'
+rig=list(studio.objects)
+digits=[*'0123456789','minus','degree']
+gallery=[]
 for name in names:
-    for o in list(s.objects):
-        if o.type=='MESH':b.data.objects.remove(o,do_unlink=True)
-    s.render.resolution_x=s.render.resolution_y=512
-    if len(name)==1 or name in ('degree','minus'):digit(name)
+    s=studio.copy()
+    s.use_fake_user=True
+    s.name=('Type • ' if name in digits else 'Sky • ')+name
+    b.context.window.scene=s
+    cam=s.camera
+    cam.data=cam.data.copy()
+    if name in digits:digit(name)
     else:weather(name)
-    s.render.filepath=str(out/(name+'.png'))
-    op.render.render(write_still=True)
+    group=b.data.collections.new(name)
+    s.collection.children.link(group)
+    for ob in list(s.objects):
+        if ob.type!='MESH':continue
+        ob.name=name.title()
+        for c in list(ob.users_collection): c.objects.unlink(ob)
+        group.objects.link(ob)
+        if name in digits:
+            puffPrint=ob.modifiers.new('Puff print • adjust Strength','DISPLACE')
+            puffPrint.mid_level=0
+            puffPrint.strength=.046 if name!='degree' else .027
+    gallery.append((name,group))
+    if name in digits or os.environ.get('HORIZON_ALL') == '1':
+        s.render.filepath=str(out/(('puff_' if name in digits else '')+name+'.png'))
+        op.render.render(write_still=True,scene=s.name)
+    s.render.filepath='//renders/'+name+'.png'
     print('Completed '+name,flush=True)
+b.context.window.scene=studio
+for name,group in gallery:
+    item=b.data.objects.new(name.title(),None)
+    studio.collection.objects.link(item)
+    item.instance_type='COLLECTION'
+    item.instance_collection=group
+    if name in digits:
+        i=digits.index(name)
+        item.location=((i%6-2.5)*2.35,5.5-3.2*(i//6),0)
+    else:
+        i=['sun','suncloud','cloud','rain','thunder','moon','mooncloud','snow','fog'].index(name)
+        item.location=((i%5-2)*3.9+(1.95 if i>=5 else 0),-1.45-4.0*(i//5),0)
+    item.empty_display_size=.2
+studio.camera.data.ortho_scale=21
+studio.render.resolution_x=1800
+studio.render.resolution_y=1440
+studio.render.filepath='//renders/gallery.png'
+for lightObj in rig:
+    if lightObj.type=='LIGHT':
+        dup=lightObj.copy()
+        dup.data=lightObj.data.copy()
+        dup.location*=4.0
+        dup.data.energy*=16
+        dup.data.size*=4
+        studio.collection.objects.link(dup)
+        studio.collection.objects.unlink(lightObj)
+b.data.texts.new("Start here").write("Choose a Type or Sky scene from the scene selector to edit its meshes. Set Puff print Strength to 0 for classic or 0.046 for puffed digits. The gallery uses linked collections. F12 renders the selected scene.")
+op.object.select_all(action='DESELECT')
+for screen in b.data.screens:
+    for area in screen.areas:
+        if area.type=='VIEW_3D':
+            v=area.spaces.active
+            v.region_3d.view_perspective='CAMERA'
+            v.overlay.show_overlays=False
+            v.shading.color_type='MATERIAL'
+op.wm.save_as_mainfile(filepath=str(out/'Horizon.blend'),compress=True)

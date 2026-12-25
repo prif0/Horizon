@@ -20,6 +20,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer"
           brew install xcodegen
@@ -31,12 +33,17 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" build/Simulator/Build/Products/Debug-iphonesimulator/Horizon.app
           xcrun simctl launch "$device" dev.ipavault.horizon
-          sleep 20
+          sleep 14
           xcrun simctl io "$device" screenshot build/Preview.png
+          for page in rain radar places alerts; do
+            SIMCTL_CHILD_HORIZON_PAGE="$page" xcrun simctl launch --terminate-running-process "$device" dev.ipavault.horizon
+            sleep 9
+            xcrun simctl io "$device" screenshot "build/Preview-$page.png"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: Simulator-preview
-          path: build/Preview.png
+          path: build/Preview*.png
 
   build-ipa:
     name: 📱 Build iOS IPA
