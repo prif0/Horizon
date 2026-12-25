@@ -27,15 +27,24 @@ jobs:
           brew install xcodegen
           xcodegen generate
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,devices in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS-26" in runtime for d in devices if d["name"].startswith("iPhone")))')
+          echo "HORIZON_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Run simulator tests
+        timeout-minutes: 16
+        run: |
+          device="$HORIZON_DEVICE"
           xcodebuild test -derivedDataPath build/Simulator -project Horizon.xcodeproj -scheme Horizon -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -quiet
 
+      - name: Capture app pages
+        timeout-minutes: 6
+        run: |
+          device="$HORIZON_DEVICE"
           xcrun simctl boot "$device" 2>/dev/null || true
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" build/Simulator/Build/Products/Debug-iphonesimulator/Horizon.app
           xcrun simctl launch "$device" dev.ipavault.horizon
           sleep 14
           xcrun simctl io "$device" screenshot build/Preview.png
-          for page in rain radar places alerts puff; do
+          for page in rain temperature radar places alerts puff; do
             SIMCTL_CHILD_HORIZON_PAGE="$page" xcrun simctl launch --terminate-running-process "$device" dev.ipavault.horizon
             sleep 9
             xcrun simctl io "$device" screenshot "build/Preview-$page.png"

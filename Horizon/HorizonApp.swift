@@ -290,7 +290,7 @@ struct Cities: View {
                 Text("Places").font(.largeTitle.weight(.black))
                 HStack {
                     Image(systemName: "magnifyingglass")
-                    TextField("City or postal code", text: $query).focused($searching)
+                    TextField("City or postal code", text: $query, prompt: Text("City or postal code").foregroundColor(.white.opacity(0.8))).focused($searching)
                         .autocorrectionDisabled().submitLabel(.search)
                     if !query.isEmpty {
                         Button("Clear", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)

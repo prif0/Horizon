@@ -154,8 +154,13 @@ for name in names:
     s.use_fake_user=True
     s.name=('Type • ' if name in digits else 'Sky • ')+name
     b.context.window.scene=s
-    cam=s.camera
-    cam.data=cam.data.copy()
+    shared=s.camera
+    cam=shared.copy()
+    cam.data=shared.data.copy()
+    cam.name="Lens • "+name
+    s.collection.objects.link(cam)
+    s.camera=cam
+    s.collection.objects.unlink(shared)
     if name in digits:digit(name)
     else:weather(name)
     group=b.data.collections.new(name)
@@ -170,7 +175,7 @@ for name in names:
             puffPrint.mid_level=0
             puffPrint.strength=.046 if name!='degree' else .027
     gallery.append((name,group))
-    if name in digits or os.environ.get('HORIZON_ALL') == '1':
+    if (name in digits or os.environ.get('HORIZON_ALL') == '1') and os.environ.get('HORIZON_STUDIO_ONLY') != '1':
         s.render.filepath=str(out/(('puff_' if name in digits else '')+name+'.png'))
         op.render.render(write_still=True,scene=s.name)
     s.render.filepath='//renders/'+name+'.png'

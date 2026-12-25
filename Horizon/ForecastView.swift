@@ -72,9 +72,9 @@ struct ForecastView: View {
         .refreshable { reload() }
         #if DEBUG && targetEnvironment(simulator)
         .task {
-            if ProcessInfo.processInfo.environment["HORIZON_PAGE"] == "rain" {
+            if let screen = ProcessInfo.processInfo.environment["HORIZON_PAGE"], ["rain", "temperature"].contains(screen) {
                 try? await Task.sleep(for: .seconds(1))
-                route = DayRoute(offset: 0, metric: .amount, source: "rain")
+                route = DayRoute(offset: 0, metric: screen == "rain" ? .amount : .temperature, source: screen == "rain" ? "rain" : "graph")
             }
         }
         #endif

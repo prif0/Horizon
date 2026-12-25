@@ -1,5 +1,4 @@
 import SwiftUI
-import Charts
 
 struct DayRoute: Hashable {
     let offset: Int
@@ -115,7 +114,7 @@ struct DayView: View {
                     ForEach(Metric.allCases) { m in
                         Button { metric = m } label: {
                             Label(m.rawValue, systemImage: m.symbol).font(.subheadline.bold())
-                                .foregroundStyle(m == metric ? accent : .white)
+                                .foregroundStyle(.white).opacity(m == metric ? 1 : 0.86)
                                 .frame(minHeight: 44)
                                 .overlay(alignment: .bottom) {
                                     if metric == m {
@@ -176,54 +175,97 @@ struct DayView: View {
     private func graph(_ series: [Reading], current: Reading, cursor: Binding<Date?>) -> some View {
         let stride = (useQuarter ? 4 : 1) * (typeSize.isAccessibilitySize ? 12 : 6)
         let ticks = series.indices.filter { $0.isMultiple(of: stride) && $0 < series.count - stride/2 }
-        let y = series.compactMap(\.value)
-        let low = y.min() ?? 0
-        let high = y.max() ?? 0
+        let validValues = series.compactMap(\.value)
+        let low = validValues.min() ?? 0
+        let high = validValues.max() ?? 0
         let base = metric.interval || metric == .humidity || metric == .wind ? 0 : floor(low - 1)
         let unitFloor = metric == .amount ? (imperial ? 0.02 : 0.5) : 1.0
         let upper = max(base + unitFloor, high + (metric == .amount ? high * 0.08 : 1))
         let top = metric == .chance || metric == .humidity ? 100 : upper
-        return Chart {
-            ForEach(series) { p in
-                if let v = p.value {
-                    if metric == .amount {
-                        BarMark(x: .value("Time", p.id), y: .value("Amount", v), width: .ratio(0.85))
-                            .cornerRadius(2).foregroundStyle(p.past ? Color.white.opacity(0.68) : accent)
-                    } else {
-                        LineMark(x: .value("Time", p.id), y: .value(metric.rawValue, v))
-                            .interpolationMethod(.monotone).lineStyle(StrokeStyle(lineWidth: 3))
-                            .foregroundStyle(accent)
-                        if p.past {
-                            PointMark(x: .value("Time", p.id), y: .value(metric.rawValue, v))
-                                .symbolSize(12).foregroundStyle(.white)
+        let unit = metric == .amount ? (imperial ? "in" : "mm") : ""
+        return GeometryReader { geometry in
+            let size = geometry.size
+            let width = max(1, size.width - 47)
+            let height = max(1, size.height - 29)
+            let delta = width / CGFloat(series.count)
+            let x: (Int) -> CGFloat = { (CGFloat($0) + 0.5) * delta }
+            let y: (Double) -> CGFloat = { height * CGFloat((top - $0) / (top - base)) }
+            ZStack(alignment: .topLeading) {
+                Canvas { ctx, _ in
+                    let grid = GraphicsContext.Shading.color(.white.opacity(0.18))
+                    for j in 0...4 {
+                        let yy = height * CGFloat(j) / 4
+                        ctx.fill(Path(CGRect(x: 0, y: yy, width: width, height: 0.6)), with: grid)
+                    }
+                    for i in ticks {
+                        ctx.fill(Path(CGRect(x: x(i), y: 0, width: 0.6, height: height)), with: grid)
+                    }
+                    if let first = series.first(where: { !$0.past }), first.id > 0 {
+                        let boundary = x(first.id) - delta / 2
+                        ctx.fill(Path(CGRect(x: 0, y: 0, width: boundary, height: height)), with: .color(.white.opacity(0.05)))
+                        var line = Path()
+                        line.move(to: CGPoint(x: boundary, y: 0))
+                        line.addLine(to: CGPoint(x: boundary, y: height))
+                        ctx.stroke(line, with: .color(.white.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                    }
+                    var previous: CGPoint?
+                    for p in series {
+                        guard let v = p.value else { previous = nil; continue }
+                        let pt = CGPoint(x: x(p.id), y: y(v))
+                        let tint = p.past ? Color.white.opacity(0.78) : accent
+                        if metric == .amount {
+                            guard v > 0 else { continue }
+                            let h = max(1.7, height - pt.y)
+                            let rect = CGRect(x: pt.x - delta * 0.40, y: height - h, width: delta * 0.8, height: h)
+                            ctx.fill(Path(roundedRect: rect, cornerRadius: min(3, delta * 0.35)), with: .color(tint))
+                        } else if let start = previous {
+                            var line = Path()
+                            line.move(to: start)
+                            line.addLine(to: pt)
+                            ctx.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            line.addLine(to: CGPoint(x: pt.x, y: height))
+                            line.addLine(to: CGPoint(x: start.x, y: height))
+                            line.closeSubpath()
+                            ctx.fill(line, with: .linearGradient(Gradient(colors: [tint.opacity(0.32), tint.opacity(0.01)]),
+                                                              startPoint: .zero, endPoint: CGPoint(x: 0,y: height)))
                         }
+                        previous = pt
+                    }
+                    let marker = x(current.id)
+                    ctx.fill(Path(CGRect(x: marker - 0.75, y: 0, width: 1.5, height: height)), with: .color(.white))
+                    if let value = current.value {
+                        let dot = Path(ellipseIn: CGRect(x: marker-4.5, y: y(value)-4.5, width: 9, height: 9))
+                        ctx.fill(dot, with: .color(.white))
+                        ctx.stroke(dot, with: .color(.black.opacity(0.36)), lineWidth: 1)
                     }
                 }
-            }
-            if let first = series.first(where: { !$0.past }), first.id > 0 {
-                RuleMark(x: .value("Forecast starts", first.id))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3,4])).foregroundStyle(.white.opacity(0.6))
-            }
-            RuleMark(x: .value("Selected", current.id)).foregroundStyle(.white.opacity(0.85))
-            if let v = current.value {
-                PointMark(x: .value("Selected", current.id), y: .value("Value", v)).symbolSize(75).foregroundStyle(.white)
-            }
-        }
-        .chartYScale(domain: base...top)
-        .chartXScale(domain: 0...(series.count-1), range: .plotDimension(startPadding: 7, endPadding: 7))
-        .chartXAxis {
-            AxisMarks(values: ticks) { tick in
-                AxisGridLine()
-                if let i = tick.as(Int.self), series.indices.contains(i) {
-                    AxisValueLabel { Text(data.stamp(series[i].date, "HH:mm")).font(.caption2.monospacedDigit()).lineLimit(1) }
+                ForEach(ticks, id: \.self) { index in
+                    Text(data.stamp(series[index].date, "HH:mm"))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .fixedSize().position(x: max(18, x(index)), y: height + 18)
+                }
+                ForEach(0...4, id: \.self) { j in
+                    let tick = top - (top-base) * Double(j) / 4
+                    Text(tick, format: .number.precision(.fractionLength(0...(metric == .amount ? 3 : 1))))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .fixedSize().position(x: width + 25, y: height * CGFloat(j) / 4)
                 }
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                guard abs(gesture.translation.width) >= abs(gesture.translation.height) else { return }
+                let i = min(series.count - 1, max(0, Int(gesture.location.x / delta)))
+                if current.id != i { cursor.wrappedValue = series[i].date }
+            })
         }
-        .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
-        .chartXSelection(value: Binding<Int?>(get: { current.id }, set: { index in
-            if let index, series.indices.contains(index) { cursor.wrappedValue = series[index].date }
-        }))
-        .frame(height: 195)
+        .frame(height: 195).padding(.top, 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(metric.rawValue + " " + unit)
+        .accessibilityValue(timestamp(current) + " " + label(current))
+        .accessibilityAdjustableAction { direction in
+            let next = current.id + (direction == .increment ? 1 : -1)
+            if series.indices.contains(next) { cursor.wrappedValue = series[next].date }
+        }
         .sensoryFeedback(.selection, trigger: current.id / (useQuarter ? 4 : 1))
     }
 
@@ -237,7 +279,9 @@ struct DayView: View {
                     Text("First wet interval ahead · " + timestamp(first))
                 }
             }
-            if let peak = points.max(by: { ($0.value ?? -.infinity) < ($1.value ?? -.infinity) }) {
+            if metric == .amount && values.allSatisfy({ $0 == 0 }) {
+                Text("No measurable precipitation in these intervals.").font(.subheadline)
+            } else if let peak = points.max(by: { ($0.value ?? -.infinity) < ($1.value ?? -.infinity) }) {
                 Text("Peak \(label(peak)) at \(timestamp(peak))").font(.subheadline.bold())
             }
             Text("Times in \(data.timezone.replacingOccurrences(of: "_", with: " ")). Past values are model estimates. " +

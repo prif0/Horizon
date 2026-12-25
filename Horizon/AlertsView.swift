@@ -36,13 +36,13 @@ struct AlertsView: View {
                                         .font(.subheadline).lineLimit(4)
                                     if let expiry = item.expiry {
                                         Text("Until \(expiry.formatted(date: .abbreviated, time: .shortened))")
-                                            .font(.caption).foregroundStyle(.secondary)
+                                            .font(.caption).foregroundStyle(.white.opacity(0.86))
                                     }
                                 }
                             }
                         }
                         Text("Checked \(date.formatted(date: .abbreviated, time: .shortened))")
-                            .foregroundStyle(.secondary).font(.caption)
+                            .foregroundStyle(.white.opacity(0.86)).font(.caption)
                     } else { ProgressView("Checking alerts") }
                     Link("National Weather Service ↗", destination: URL(string: "https://www.weather.gov/")!)
                 } header: {
@@ -87,7 +87,7 @@ struct AlertsView: View {
                             Text("No thunderstorm code in this 24-hour forecast.")
                         }
                         Text("Forecast timestamp \(Date(timeIntervalSince1970: forecast.current.time).formatted(date: .abbreviated, time: .shortened))")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(.white.opacity(0.86))
                     } header: { Text("Open-Meteo outlook") }
                     footer: { Text("Model forecast only. Check local authorities for official warnings.") }.listRowBackground(Color.black.opacity(0.27))
                 }
@@ -103,7 +103,7 @@ struct AlertsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(item.headline ?? item.event).font(.title2.bold())
-                Text(item.areaDesc ?? place.name).foregroundStyle(.secondary)
+                Text(item.areaDesc ?? place.name).foregroundStyle(.white.opacity(0.86))
                 if let expiry = item.expiry {
                     Text(Date() < expiry ? "Until \(expiry.formatted())" : "Bulletin expired").bold()
                 }
