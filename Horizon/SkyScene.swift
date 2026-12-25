@@ -25,11 +25,14 @@ struct SkyScene: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(LiftStyle(pointer: pointer))
+            #if DEBUG && targetEnvironment(simulator)
+            .onAppear { expanded = ProcessInfo.processInfo.environment["HORIZON_PAGE"] == "puff" }
+            #endif
             .onHover { pointer = $0 }
             .accessibilityLabel(temperature + ", " + sky.condition)
             .accessibilityHint(expanded ? "Hide puff controls" : "Adjust puff print")
             .accessibilityIdentifier("sculpture")
-            .sensoryFeedback(.impact(weight: .soft), trigger: reaction)
+            .sensoryFeedback(.impact(weight: .light), trigger: reaction)
             if expanded {
                 PuffControls().padding(.vertical, 10).weatherPanel()
                     .transition(reduced ? .opacity : .scale(scale: 0.92, anchor: .top).combined(with: .opacity))

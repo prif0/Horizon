@@ -55,7 +55,10 @@ struct DayView: View {
                     let series = history.points(day: date, calendar: data.calendar, now: data.reference,
                                                 metric: metric, quarter: useQuarter, imperial: imperial)
                     if series.contains(where: { $0.value != nil }) {
-                        plot(series)
+                        // Scrubbing only invalidates the plot, not the full readings list.
+                        PlotSelection(initial: focus) { cursor in
+                            plot(series, cursor: cursor)
+                        }.id(day)
                         summary(series)
                         readings(series)
                     } else {
@@ -136,8 +139,8 @@ struct DayView: View {
         return metric.interval ? start + "–" + data.stamp(p.date.addingTimeInterval(step), "HH:mm") : start
     }
 
-    private func plot(_ series: [Reading]) -> some View {
-        let target = focus ?? (day == 0 ? data.reference : date.addingTimeInterval(43200))
+    private func plot(_ series: [Reading], cursor: Binding<Date?>) -> some View {
+        let target = cursor.wrappedValue ?? (day == 0 ? data.reference : date.addingTimeInterval(43200))
         let i = min(series.count - 1, max(0, Int(target.timeIntervalSince(date) / step)))
         let current = series[i]
         return VStack(alignment: .leading, spacing: 12) {
@@ -151,7 +154,7 @@ struct DayView: View {
                 HStack { value(current); Spacer(); time(current) }
                 VStack(alignment: .leading) { value(current); time(current) }
             }
-            graph(series, current: current)
+            graph(series, current: current, cursor: cursor)
             HStack {
                 Label("History", systemImage: "circle.lefthalf.filled").foregroundStyle(.white.opacity(0.78))
                 Spacer()
@@ -170,14 +173,16 @@ struct DayView: View {
         }.fixedSize(horizontal: true, vertical: false)
     }
 
-    private func graph(_ series: [Reading], current: Reading) -> some View {
+    private func graph(_ series: [Reading], current: Reading, cursor: Binding<Date?>) -> some View {
         let stride = (useQuarter ? 4 : 1) * (typeSize.isAccessibilitySize ? 12 : 6)
         let ticks = series.indices.filter { $0.isMultiple(of: stride) && $0 < series.count - stride/2 }
         let y = series.compactMap(\.value)
         let low = y.min() ?? 0
         let high = y.max() ?? 0
         let base = metric.interval || metric == .humidity || metric == .wind ? 0 : floor(low - 1)
-        let top = metric == .chance || metric == .humidity ? 100 : max(base + (metric == .amount ? 0.01 : 1), high * 1.06, high + (metric == .amount ? 0 : 1))
+        let unitFloor = metric == .amount ? (imperial ? 0.02 : 0.5) : 1.0
+        let upper = max(base + unitFloor, high + (metric == .amount ? high * 0.08 : 1))
+        let top = metric == .chance || metric == .humidity ? 100 : upper
         return Chart {
             ForEach(series) { p in
                 if let v = p.value {
@@ -216,7 +221,7 @@ struct DayView: View {
         }
         .chartYAxis { AxisMarks(position: .trailing, values: .automatic(desiredCount: 4)) }
         .chartXSelection(value: Binding<Int?>(get: { current.id }, set: { index in
-            if let index, series.indices.contains(index) { focus = series[index].date }
+            if let index, series.indices.contains(index) { cursor.wrappedValue = series[index].date }
         }))
         .frame(height: 195)
         .sensoryFeedback(.selection, trigger: current.id / (useQuarter ? 4 : 1))
@@ -254,4 +259,16 @@ struct DayView: View {
             }
         }.weatherPanel()
     }
+}
+
+private struct PlotSelection<Content: View>: View {
+    @State private var selected: Date?
+    let content: (Binding<Date?>) -> Content
+
+    init(initial: Date?, @ViewBuilder content: @escaping (Binding<Date?>) -> Content) {
+        _selected = State(initialValue: initial)
+        self.content = content
+    }
+
+    var body: some View { content($selected) }
 }

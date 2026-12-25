@@ -35,7 +35,7 @@ jobs:
           xcrun simctl launch "$device" dev.ipavault.horizon
           sleep 14
           xcrun simctl io "$device" screenshot build/Preview.png
-          for page in rain radar places alerts; do
+          for page in rain radar places alerts puff; do
             SIMCTL_CHILD_HORIZON_PAGE="$page" xcrun simctl launch --terminate-running-process "$device" dev.ipavault.horizon
             sleep 9
             xcrun simctl io "$device" screenshot "build/Preview-$page.png"
