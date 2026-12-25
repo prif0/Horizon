@@ -57,11 +57,11 @@ final class HorizonUpgradeTests: XCTestCase {
     func testAllArtPackaged() {
         for code in [0,2,3,45,61,71,95] {
             for day in [true, false] {
-                XCTAssertNotNil(Bundle.main.url(forResource: Sky.art(code, day: day), withExtension: "png"))
+                XCTAssertNotNil(RenderedArt.image(Sky.art(code, day: day))?.cgImage)
             }
         }
         for name in (0...9).map(String.init) + ["minus","degree"] {
-            XCTAssertNotNil(Bundle.main.url(forResource: name, withExtension: "png"))
+            XCTAssertNotNil(RenderedArt.image(name)?.cgImage)
         }
     }
 }

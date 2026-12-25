@@ -28,12 +28,29 @@ extension Sky {
     }
 }
 
+enum RenderedArt {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    static func image(_ name: String) -> UIImage? {
+        if let cached = cache.object(forKey: name as NSString) { return cached }
+        guard let file = Bundle.main.path(forResource: name, ofType: "png"),
+              let image = UIImage(contentsOfFile: file) else { return nil }
+        cache.setObject(image, forKey: name as NSString)
+        return image
+    }
+}
+
 struct WeatherArt: View {
     let code: Int
     var day = true
     var body: some View {
-        Image(Sky.art(code, day: day)).resizable().scaledToFit()
-            .accessibilityHidden(true)
+        Group {
+            if let image = RenderedArt.image(Sky.art(code, day: day)) {
+                Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
+            } else {
+                Image(systemName: Sky.symbol(code, daylight: day)).resizable().scaledToFit()
+            }
+        }.accessibilityHidden(true)
     }
 }
 

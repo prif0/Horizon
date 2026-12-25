@@ -40,22 +40,19 @@ struct SkyScene: View {
                         }
                     }
                 }
-                Image("cloud").resizable().scaledToFit()
+                WeatherArt(code: 3)
                     .frame(width: w * 0.55).opacity(0.21)
                     .position(x: 0.01*w, y: 0.75*h)
-                Image("cloud").resizable().scaledToFit()
+                WeatherArt(code: 3)
                     .frame(width: w * 0.31).opacity(0.14)
                     .position(x: w, y: 0.16*h)
-                HStack(alignment: .top, spacing: -size * 0.032) {
-                    ForEach(Array(digits.enumerated()), id: \.offset) { _, value in
-                        Image(value == "-" ? "minus" : String(value))
-                            .resizable().scaledToFit()
-                            .frame(width: size * (value == "1" ? 0.59 : 0.738), height: size)
+                Group {
+                    if let degree = RenderedArt.image("degree"),
+                       digits.allSatisfy({ RenderedArt.image($0 == "-" ? "minus" : String($0)) != nil }) {
+                        numeralRow(digits: digits, size: size, degree: degree)
+                    } else {
+                        Text(temperature).font(.system(size: size * 0.94, weight: .heavy, design: .rounded))
                     }
-                    Image("degree").resizable().scaledToFit()
-                        .frame(width: size * 0.43, height: size * 0.57)
-                        .offset(x: -0.086*size, y: -0.083*size)
-                        .frame(width: size*0.24, alignment: .leading)
                 }
                 .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 14)
                 .position(x: w*0.40,y: h*0.48)
@@ -68,5 +65,20 @@ struct SkyScene: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(temperature)
+    }
+
+    private func numeralRow(digits: String, size: CGFloat, degree: UIImage) -> some View {
+        HStack(alignment: .top, spacing: -size * 0.032) {
+            ForEach(Array(digits.enumerated()), id: \.offset) { _, value in
+                if let image = RenderedArt.image(value == "-" ? "minus" : String(value)) {
+                    Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
+                        .frame(width: size * (value == "1" ? 0.59 : 0.738), height: size)
+                }
+            }
+            Image(uiImage: degree).renderingMode(.original).resizable().scaledToFit()
+                .frame(width: size * 0.43, height: size * 0.57)
+                .offset(x: -0.086*size, y: -0.083*size)
+                .frame(width: size*0.24, alignment: .leading)
+        }
     }
 }
