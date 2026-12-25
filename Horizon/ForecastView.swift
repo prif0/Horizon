@@ -17,6 +17,9 @@ struct ForecastView: View {
         if day == 0 { return Array(data.start..<(data.start + 24)) }
         return data.hourly.time.indices.filter { data.hourly.time[$0] >= data.daily.time[day] && data.hourly.time[$0] < data.daily.time[day+1] }
     }
+    private func reading(_ index: Int) -> Sky {
+        data.sky(index == data.start ? nil : index)
+    }
     private func temp(_ t: Double) -> String { Sky.degrees(t, fahrenheit: fahrenheit) }
     private func formatted(_ t: Double, _ pattern: String) -> String {
         let f = DateFormatter()
@@ -87,7 +90,7 @@ struct ForecastView: View {
                 GeometryReader { proxy in
                     SkyScene(sky: sky)
                         .frame(width: proxy.size.width * 0.68, height: proxy.size.height)
-                        .offset(x: proxy.size.width * 0.36, y: -12)
+                        .offset(x: proxy.size.width * 0.38, y: -16)
                         .accessibilityHidden(true)
                 }
                 Text(temp(sky.temperature))
@@ -135,7 +138,7 @@ struct ForecastView: View {
                 Label("Slide time", systemImage: "arrow.left.and.right").font(.caption.bold()).foregroundStyle(.secondary)
             }
             Chart(indices, id: \.self) { i in
-                let value = data.hourly.temperature_2m[i]
+                let value = reading(i).temperature
                 LineMark(x: .value("Hour", i), y: .value("Temperature", fahrenheit ? value * 1.8 + 32 : value))
                     .interpolationMethod(.monotone).lineStyle(StrokeStyle(lineWidth: 3)).foregroundStyle(accent)
                 if i == (selected ?? data.start) {
@@ -165,7 +168,7 @@ struct ForecastView: View {
 
     private func hourButton(_ i: Int) -> some View {
         let active = (selected ?? data.start) == i
-        let hour = data.sky(i)
+        let hour = reading(i)
         return Button { selected = i == data.start ? nil : i } label: {
             VStack(spacing: 7) {
                 Text(i == data.start ? "Now" : formatted(data.hourly.time[i], "ha")).font(.caption.weight(.medium))

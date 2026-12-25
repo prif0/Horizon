@@ -37,7 +37,7 @@ struct SkyScene: UIViewRepresentable {
         let camera = SCNNode()
         camera.camera = SCNCamera()
         camera.camera?.usesOrthographicProjection = true
-        camera.camera?.orthographicScale = 7.8
+        camera.camera?.orthographicScale = 4.05
         camera.position = SCNVector3(0, 0, 14)
         root.addChildNode(camera)
         func light(_ type: SCNLight.LightType, _ intensity: CGFloat, _ xyz: SCNVector3, _ color: UIColor) {
