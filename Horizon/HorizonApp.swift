@@ -14,8 +14,28 @@ struct Home: View {
     @State private var showPlaces = false
     @State private var showRadar = false
     @State private var reload = 0
-    @State private var refreshing = false
+    @State private var preview: Int?
+    @AppStorage("skin") private var skin = "Sky"
     @Environment(\.scenePhase) private var phase
+
+    private var scene: Sky? {
+        guard let forecast else { return nil }
+        return forecast.sky(preview.flatMap { forecast.hourly.time.indices.contains($0) ? $0 : nil })
+    }
+
+    private var night: Bool { skin == "Ink" || (skin == "Sky" && scene?.daylight == false) }
+
+    private var paper: Color {
+        if night { return Color(red: 0.075, green: 0.08, blue: 0.15) }
+        guard skin == "Sky", let scene else { return Color(red: 0.97, green: 0.96, blue: 0.92) }
+        switch scene.code {
+        case 0...1: return Color(red: 1, green: 0.85, blue: 0.23)
+        case 2...48: return Color(red: 0.77, green: 0.87, blue: 0.99)
+        case 71...77, 85, 86: return Color(red: 0.86, green: 0.96, blue: 1)
+        case 95...99: return Color(red: 0.79, green: 0.75, blue: 1)
+        default: return Color(red: 0.53, green: 0.8, blue: 0.96)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -39,7 +59,7 @@ struct Home: View {
                         .accessibilityHint("Change temperature and wind units")
                 }.padding(.horizontal, 18).padding(.vertical, 6)
                 if let forecast {
-                    ForecastView(data: forecast, fahrenheit: fahrenheit, problem: problem) {
+                    ForecastView(data: forecast, fahrenheit: fahrenheit, problem: problem, selected: $preview, skin: $skin) {
                         reload += 1
                     }
                     .id(place.id)
@@ -57,11 +77,13 @@ struct Home: View {
                 }
             }
             .foregroundStyle(.primary)
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .background(paper.ignoresSafeArea())
             .tint(.primary)
+            .preferredColorScheme(night ? .dark : .light)
             .sheet(isPresented: $showPlaces) {
                 Cities { selected in
                     if selected != place {
+                        preview = nil
                         forecast = nil
                         problem = nil
                         place = selected
@@ -95,6 +117,7 @@ struct Home: View {
         do {
             let fresh = try await Service.forecast(selected)
             guard !Task.isCancelled, selected == place else { return }
+            preview = nil
             forecast = fresh
             problem = nil
             if place.name != "My location" {

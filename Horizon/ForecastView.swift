@@ -5,15 +5,14 @@ struct ForecastView: View {
     let data: Forecast
     let fahrenheit: Bool
     let problem: String?
+    @Binding var selected: Int?
+    @Binding var skin: String
     let reload: () -> Void
-    @State private var selected: Int?
     @State private var day = 0
-    @State private var details = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     private var sky: Sky { data.sky(selected) }
-    private var accent: Color { scheme == .dark ? Color(red: 1, green: 0.58, blue: 0.31) : Color(red: 0.75, green: 0.22, blue: 0.03) }
+    private var accent: Color { scheme == .dark ? Color(red: 1, green: 0.58, blue: 0.31) : Color(red: 0.47, green: 0.12, blue: 0.03) }
     private var hours: [Int] {
         if day == 0 { return Array(data.start..<(data.start + 24)) }
         return data.hourly.time.indices.filter { data.hourly.time[$0] >= data.daily.time[day] && data.hourly.time[$0] < data.daily.time[day+1] }
@@ -44,6 +43,9 @@ struct ForecastView: View {
                     week
                     Divider()
                     measurements
+                    Picker("Appearance", selection: $skin) {
+                        ForEach(["Sky", "Paper", "Ink"], id: \.self) { Text($0).tag($0) }
+                    }.pickerStyle(.segmented)
                     HStack {
                         Link("Weather by Open-Meteo ↗", destination: URL(string: "https://open-meteo.com/")!)
                         Spacer()
@@ -66,6 +68,10 @@ struct ForecastView: View {
         .sensoryFeedback(.selection, trigger: selected)
     }
 
+    private var displayDay: Int {
+        data.daily.time.lastIndex(where: { $0 <= sky.time.timeIntervalSince1970 }) ?? 0
+    }
+
     private var hero: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
@@ -86,7 +92,9 @@ struct ForecastView: View {
                 }
                 Text(temp(sky.temperature))
                     .font(.system(size: 167, weight: .black).width(.compressed))
-                    .tracking(-6)
+                    .tracking(-5)
+                    .shadow(color: Color.primary.opacity(0.32), radius: 0, x: 1, y: 3)
+                    .shadow(color: Color.primary.opacity(0.18), radius: 0, x: 2, y: 6)
                     .minimumScaleFactor(0.45).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, 122)
@@ -96,8 +104,15 @@ struct ForecastView: View {
                     .accessibilityLabel("\(temp(sky.temperature)) \(fahrenheit ? "Fahrenheit" : "Celsius")")
             }.frame(height: 211)
             Text(sky.condition).font(.system(.largeTitle, design: .rounded, weight: .heavy))
-            Text("Feels like \(temp(sky.apparent))   ↑ \(temp(data.daily.temperature_2m_max[day]))   ↓ \(temp(data.daily.temperature_2m_min[day]))")
+            Text("Feels like \(temp(sky.apparent))   ↑ \(temp(data.daily.temperature_2m_max[displayDay]))   ↓ \(temp(data.daily.temperature_2m_min[displayDay]))")
                 .font(.headline).foregroundStyle(.secondary)
+            if selected == nil, let next = hours.first(where: { data.hourly.weather_code[$0] >= 95 }) {
+                Label("Thunderstorms forecast around " + formatted(data.hourly.time[next], "ha"),
+                      systemImage: "cloud.bolt.fill").font(.subheadline.bold()).padding(.top, 8)
+            } else if selected == nil, let next = hours.dropFirst().first(where: { data.hourly.precipitation_probability[$0] >= 50 }) {
+                Text("Precipitation likely around " + formatted(data.hourly.time[next], "ha"))
+                    .font(.subheadline.bold()).padding(.top, 8)
+            }
             HStack {
                 Label("\(sky.rain)%", systemImage: "drop.fill").accessibilityLabel("Precipitation chance \(sky.rain) percent")
                 Spacer()
@@ -194,8 +209,8 @@ struct ForecastView: View {
             LabeledContent("Humidity", value: "\(sky.humidity)%")
             LabeledContent("Wind speed", value: wind)
             LabeledContent("UV index", value: sky.uv.formatted(.number.precision(.fractionLength(1))))
-            LabeledContent("Sunrise", value: formatted(data.daily.sunrise[day], "HH:mm"))
-            LabeledContent("Sunset", value: formatted(data.daily.sunset[day], "HH:mm"))
+            LabeledContent("Sunrise", value: formatted(data.daily.sunrise[displayDay], "HH:mm"))
+            LabeledContent("Sunset", value: formatted(data.daily.sunset[displayDay], "HH:mm"))
         }.padding(.vertical, 18)
     }
 }
