@@ -32,3 +32,36 @@ final class HorizonTests: XCTestCase {
         XCTAssertThrowsError(try feed(2).validate())
     }
 }
+
+final class HorizonUpgradeTests: XCTestCase {
+    func testNWSFilteringAndExpiry() throws {
+        let feed = """
+        {"features":[{"properties":{"id":"a","event":"Flood Watch","severity":"Severe","status":"Actual","messageType":"Update","expires":"2026-12-25T03:00:00-05:00","ends":"2026-12-25T07:00:00-05:00"}}]}
+        """
+        let expiry = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-25T08:00:00Z"))
+        let before = expiry.addingTimeInterval(-1)
+        let result = try AlertReport.decode(Data(feed.utf8), now: before)
+        XCTAssertEqual(result.count, 1)
+        XCTAssertTrue(try XCTUnwrap(result.first).urgent)
+        XCTAssertTrue(try AlertReport.decode(Data(feed.utf8), now: expiry).isEmpty)
+        for invalid in [feed.replacingOccurrences(of: "Update", with: "Cancel"),
+                        feed.replacingOccurrences(of: "Actual", with: "Test")] {
+            XCTAssertTrue(try AlertReport.decode(Data(invalid.utf8), now: before).isEmpty)
+        }
+    }
+    func testWidgetPlaceLink() throws {
+        let place = Place(name: "Paris, Île-de-France", latitude: 48.86, longitude: 2.35)
+        XCTAssertEqual(Place(link: try XCTUnwrap(place.forecastLink)), place)
+        XCTAssertNil(Place(link: try XCTUnwrap(URL(string: "horizonweather://forecast?lat=100&lon=0&name=fake"))))
+    }
+    func testAllArtPackaged() {
+        for code in [0,2,3,45,61,71,95] {
+            for day in [true, false] {
+                XCTAssertNotNil(Bundle.main.url(forResource: Sky.art(code, day: day), withExtension: "png"))
+            }
+        }
+        for name in (0...9).map(String.init) + ["minus","degree"] {
+            XCTAssertNotNil(Bundle.main.url(forResource: name, withExtension: "png"))
+        }
+    }
+}

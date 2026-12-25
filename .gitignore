@@ -4,3 +4,5 @@ build/
 .DS_Store
 *.ipa
 *.log
+Horizon/Info.plist
+Widgets/Info.plist

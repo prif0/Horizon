@@ -6,20 +6,21 @@ struct ForecastView: View {
     let fahrenheit: Bool
     let problem: String?
     @Binding var selected: Int?
-    @Binding var skin: String
+    let bulletin: Bulletin?
+    let openAlert: () -> Void
     let reload: () -> Void
     @State private var day = 0
+    @State private var chart = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
     private var sky: Sky { data.sky(selected) }
-    private var accent: Color { scheme == .dark ? Color(red: 1, green: 0.58, blue: 0.31) : Color(red: 0.47, green: 0.12, blue: 0.03) }
+    private var displayDay: Int {
+        data.daily.time.lastIndex(where: { $0 <= sky.time.timeIntervalSince1970 }) ?? 0
+    }
     private var hours: [Int] {
         if day == 0 { return Array(data.start..<(data.start + 24)) }
         return data.hourly.time.indices.filter { data.hourly.time[$0] >= data.daily.time[day] && data.hourly.time[$0] < data.daily.time[day+1] }
     }
-    private func reading(_ index: Int) -> Sky {
-        data.sky(index == data.start ? nil : index)
-    }
+    private func reading(_ index: Int) -> Sky { data.sky(index == data.start ? nil : index) }
     private func temp(_ t: Double) -> String { Sky.degrees(t, fahrenheit: fahrenheit) }
     private func formatted(_ t: Double, _ pattern: String) -> String {
         let f = DateFormatter()
@@ -30,37 +31,43 @@ struct ForecastView: View {
     private var wind: String {
         "\(Int((sky.wind * (fahrenheit ? 0.621371 : 1)).rounded())) " + (fahrenheit ? "mph" : "km/h")
     }
+
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(spacing: 14) {
                     if let problem {
                         Button { reload() } label: {
                             Label(problem, systemImage: "arrow.clockwise").font(.footnote.bold())
-                        }.padding(.bottom, 10)
+                        }.padding(10).background(.black.opacity(0.4), in: Capsule())
                     }
-                    hero.id("top")
-                    Divider()
+                    if let bulletin {
+                        Button(action: openAlert) {
+                            HStack {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                                Text(bulletin.event).font(.subheadline.bold()).multilineTextAlignment(.leading)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.bold())
+                            }.padding(.horizontal, 16).frame(minHeight: 46)
+                        }
+                        .background(Color(red: 0.42,green: 0.11,blue: 0.14), in: RoundedRectangle(cornerRadius: 16))
+                    }
+                    hero
                     timeline
-                    Divider()
                     week
-                    Divider()
                     measurements
-                    Picker("Appearance", selection: $skin) {
-                        ForEach(["Sky", "Paper", "Ink"], id: \.self) { Text($0).tag($0) }
-                    }.pickerStyle(.segmented)
                     HStack {
-                        Link("Weather by Open-Meteo ↗", destination: URL(string: "https://open-meteo.com/")!)
+                        Link("Open-Meteo ↗", destination: URL(string: "https://open-meteo.com/")!)
                         Spacer()
                         Button { reload() } label: {
                             Label("Refresh", systemImage: "arrow.clockwise").frame(minHeight: 44)
                         }
-                    }.font(.footnote.bold()).padding(.top, 12)
-                    Text("Forecast issued for \(formatted(data.current.time, "MMM d, HH:mm")) · \(data.timezone.replacingOccurrences(of: "_", with: " "))")
-                        .font(.caption).foregroundStyle(.secondary)
+                    }.font(.footnote.bold())
+                    Text("Forecast for \(formatted(data.current.time, "MMM d, HH:mm")) · \(data.timezone.replacingOccurrences(of: "_", with: " "))")
+                        .font(.caption).foregroundStyle(.white.opacity(0.84))
                 }
-                .padding(.horizontal, 22).padding(.bottom, 30)
-                .frame(maxWidth: 670).frame(maxWidth: .infinity)
+                .padding(.horizontal, 16).padding(.bottom, 24)
+                .frame(maxWidth: 670).frame(maxWidth: .infinity).id("top")
             }
             .onChange(of: day) { _, _ in
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) { scroll.scrollTo("top", anchor: .top) }
@@ -71,149 +78,186 @@ struct ForecastView: View {
         .sensoryFeedback(.selection, trigger: selected)
     }
 
-    private var displayDay: Int {
-        data.daily.time.lastIndex(where: { $0 <= sky.time.timeIntervalSince1970 }) ?? 0
-    }
-
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text(selected == nil ? "NOW" : formatted(sky.time.timeIntervalSince1970, "EEE d MMM · HH:mm").uppercased())
-                    .font(.caption.bold().monospaced()).tracking(1.2)
-                Spacer()
-                if selected != nil {
-                    Button("Back to now") { selected = nil; day = 0 }
-                        .font(.subheadline.bold()).foregroundStyle(accent)
+        VStack(spacing: 3) {
+            if selected != nil {
+                Button {
+                    selected = nil
+                    day = 0
+                } label: {
+                    Label("\(formatted(sky.time.timeIntervalSince1970, "EEE · h a"))   ·   Back to now", systemImage: "arrow.uturn.backward")
+                        .font(.subheadline.bold()).padding(.horizontal, 15).frame(minHeight: 44)
+                        .background(.black.opacity(0.28), in: Capsule())
                 }
-            }.frame(minHeight: 44)
-            ZStack(alignment: .leading) {
-                GeometryReader { proxy in
-                    SkyScene(sky: sky)
-                        .frame(width: proxy.size.width * 0.68, height: proxy.size.height)
-                        .offset(x: proxy.size.width * 0.38, y: -16)
-                        .accessibilityHidden(true)
-                }
-                Text(temp(sky.temperature))
-                    .font(.system(size: 167, weight: .black).width(.compressed))
-                    .tracking(-5)
-                    .shadow(color: Color.primary.opacity(0.32), radius: 0, x: 1, y: 3)
-                    .shadow(color: Color.primary.opacity(0.18), radius: 0, x: 2, y: 6)
-                    .minimumScaleFactor(0.45).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, 122)
-                    .offset(y: 28)
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .animation(reduceMotion ? nil : .snappy, value: selected)
-                    .accessibilityLabel("\(temp(sky.temperature)) \(fahrenheit ? "Fahrenheit" : "Celsius")")
-            }.frame(height: 211)
+            }
+            SkyScene(sky: sky, temperature: temp(sky.temperature))
+                .aspectRatio(1.91, contentMode: .fit).frame(maxHeight: 260)
+                .accessibilityValue(fahrenheit ? "Fahrenheit" : "Celsius")
             Text(sky.condition).font(.system(.largeTitle, design: .rounded, weight: .heavy))
-            Text("Feels like \(temp(sky.apparent))   ↑ \(temp(data.daily.temperature_2m_max[displayDay]))   ↓ \(temp(data.daily.temperature_2m_min[displayDay]))")
-                .font(.headline).foregroundStyle(.secondary)
-            if selected == nil, let next = hours.first(where: { data.hourly.weather_code[$0] >= 95 }) {
-                Label("Thunderstorms forecast around " + formatted(data.hourly.time[next], "ha"),
-                      systemImage: "cloud.bolt.fill").font(.subheadline.bold()).padding(.top, 8)
-            } else if selected == nil, let next = hours.dropFirst().first(where: { data.hourly.precipitation_probability[$0] >= 50 }) {
-                Text("Precipitation likely around " + formatted(data.hourly.time[next], "ha"))
-                    .font(.subheadline.bold()).padding(.top, 8)
-            }
-            HStack {
-                Label("\(sky.rain)%", systemImage: "drop.fill").accessibilityLabel("Precipitation chance \(sky.rain) percent")
-                Spacer()
-                Label(wind, systemImage: "wind")
-                Spacer()
-                Label("UV \(Int(sky.uv.rounded()))", systemImage: "sun.max")
-            }
-            .font(.subheadline.bold().monospacedDigit())
-            .padding(.vertical, 19).foregroundStyle(.primary, accent)
+                .multilineTextAlignment(.center).minimumScaleFactor(0.75)
+            Text("H:\(temp(data.daily.temperature_2m_max[displayDay]))  L:\(temp(data.daily.temperature_2m_min[displayDay]))  ·  Feels like \(temp(sky.apparent))")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.92))
+                .multilineTextAlignment(.center)
         }
+        .padding(.bottom, 8)
     }
 
+    private var outlook: String {
+        let d = data.daily
+        if day != 0 { return "High of \(temp(d.temperature_2m_max[day])) with a \(d.precipitation_probability_max[day])% chance of precipitation." }
+        let until = min(data.start+12, data.hourly.time.count)
+        let next = data.start..<until
+        if let i = next.first(where: { data.hourly.weather_code[$0] >= 95 }) {
+            return "Thunderstorms forecast around \(formatted(data.hourly.time[i],"h a"))."
+        }
+        if let i = next.first(where: { data.hourly.precipitation_probability[$0] >= 50 }) {
+            let chance = data.hourly.precipitation_probability[i]
+            let when = i == data.start ? "this hour" : "around " + formatted(data.hourly.time[i],"h a")
+            return "\(chance)% chance of precipitation \(when)."
+        }
+        if let i = next.first(where: { data.hourly.weather_code[$0] != data.current.weather_code && $0 > data.start }) {
+            return "\(data.sky(i).condition) expected around \(formatted(data.hourly.time[i],"h a"))."
+        }
+        return "\(data.sky(nil).condition) through \(formatted(data.hourly.time[until-1], "h a"))."
+    }
     private var timeline: some View {
         let indices = hours
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(day == 0 ? "Next 24 hours" : formatted(data.daily.time[day], "EEEE"))
-                    .font(.title3.bold())
+                Label(day == 0 ? "Hourly" : formatted(data.daily.time[day], "EEEE"), systemImage: "clock")
+                    .weatherTitle()
                 Spacer()
-                Label("Slide time", systemImage: "arrow.left.and.right").font(.caption.bold()).foregroundStyle(.secondary)
-            }
-            Chart(indices, id: \.self) { i in
-                let value = reading(i).temperature
-                LineMark(x: .value("Hour", i), y: .value("Temperature", fahrenheit ? value * 1.8 + 32 : value))
-                    .interpolationMethod(.monotone).lineStyle(StrokeStyle(lineWidth: 3)).foregroundStyle(accent)
-                if i == (selected ?? data.start) {
-                    RuleMark(x: .value("Hour", i)).foregroundStyle(.secondary)
-                    PointMark(x: .value("Hour", i), y: .value("Temperature", fahrenheit ? value * 1.8 + 32 : value))
-                        .symbolSize(80).foregroundStyle(.primary)
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy) { chart.toggle() }
+                } label: {
+                    Label(chart ? "Hide graph" : "Graph", systemImage: "chart.xyaxis.line")
+                        .font(.caption.bold()).frame(minHeight: 44)
                 }
             }
-            .chartYScale(domain: .automatic(includesZero: false))
-            .chartXAxis(.hidden)
-            .chartXSelection(value: Binding<Int?>(get: { selected }, set: { x in
-                if let x, indices.contains(x) { selected = x == data.start ? nil : x }
-            }))
-            .frame(height: 90)
+            Text(outlook).font(.subheadline.weight(.medium)).padding(.top,-6)
+            Divider().overlay(.white.opacity(0.14))
+            if chart { temperatureChart(indices) }
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        ForEach(indices, id: \.self) { i in
-                            hourButton(i).id(i)
-                        }
+                        ForEach(indices, id: \.self) { i in hourButton(i).id(i) }
                     }
                 }
                 .onChange(of: selected) { _, i in reader.scrollTo(i ?? data.start, anchor: .center) }
             }
-        }.padding(.vertical, 18)
+        }
+        .weatherPanel()
+    }
+
+    private func temperatureChart(_ indices: [Int]) -> some View {
+        Chart(indices, id: \.self) { i in
+            let value = reading(i).temperature
+            LineMark(x: .value("Hour", i), y: .value("Temperature", fahrenheit ? value * 1.8 + 32 : value))
+                .interpolationMethod(.monotone).lineStyle(StrokeStyle(lineWidth: 3)).foregroundStyle(.yellow)
+            if i == (selected ?? data.start) {
+                RuleMark(x: .value("Hour", i)).foregroundStyle(.white.opacity(0.5))
+                PointMark(x: .value("Hour", i), y: .value("Temperature", fahrenheit ? value * 1.8 + 32 : value))
+                    .symbolSize(80).foregroundStyle(.white)
+            }
+        }
+        .chartYScale(domain: .automatic(includesZero: false))
+        .chartXAxis {
+            AxisMarks(values: indices.enumerated().compactMap { $0.offset.isMultiple(of: 5) ? $0.element : nil }) { value in
+                if let i = value.as(Int.self) {
+                    AxisValueLabel(formatted(data.hourly.time[i], "ha"))
+                }
+            }
+        }
+        .chartXSelection(value: Binding<Int?>(get: { selected }, set: { x in
+            if let x, indices.contains(x) { selected = x == data.start ? nil : x }
+        }))
+        .frame(height: 110)
     }
 
     private func hourButton(_ i: Int) -> some View {
         let active = (selected ?? data.start) == i
         let hour = reading(i)
+        let label = i == data.start ? "Now" : formatted(data.hourly.time[i], "ha")
         return Button { selected = i == data.start ? nil : i } label: {
-            VStack(spacing: 7) {
-                Text(i == data.start ? "Now" : formatted(data.hourly.time[i], "ha")).font(.caption.weight(.medium))
-                Image(systemName: Sky.symbol(hour.code, daylight: hour.daylight)).frame(height: 21)
-                Text(temp(hour.temperature)).font(.headline.bold())
-                Text("\(hour.rain)%").font(.caption2.monospacedDigit())
+            VStack(spacing: 4) {
+                Text(label).font(.caption.bold())
+                WeatherArt(code: hour.code, day: hour.daylight).frame(width: 38,height: 38)
+                Text(temp(hour.temperature)).font(.system(.headline,design: .rounded,weight:.bold))
+                Text("\(hour.rain)%").font(.caption2.bold().monospacedDigit()).foregroundStyle(.cyan)
             }
-            .frame(minWidth: 52).padding(.vertical, 10)
-            .foregroundStyle(active ? Color(uiColor: .systemBackground) : Color.primary)
-            .background(active ? Color.primary : Color.clear, in: Capsule())
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+            .frame(minWidth: 52).padding(.vertical, 8)
+            .background(.white.opacity(active ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityLabel("\(label), \(hour.condition), \(temp(hour.temperature)), \(hour.rain)% precipitation")
     }
 
     private var week: some View {
-        let d = data.daily
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("Seven days").font(.title2.bold()).padding(.bottom, 10)
+        VStack(alignment: .leading,spacing: 0) {
+            Label("7-day forecast", systemImage: "calendar").weatherTitle().frame(minHeight: 46)
             ForEach(0..<7, id: \.self) { i in
-                Button {
-                    day = i
-                    selected = i == 0 ? nil : hours.first(where: { formatted(data.hourly.time[$0], "HH") == "12" }) ?? hours.first
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(i == 0 ? "Today" : formatted(d.time[i], "EEE d")).fontWeight(.semibold)
-                        Spacer()
-                        Image(systemName: Sky.symbol(d.weather_code[i])).frame(width: 26)
-                        Text("\(d.precipitation_probability_max[i])%").font(.caption.bold()).frame(minWidth: 38)
-                        Text(temp(d.temperature_2m_min[i])).foregroundStyle(.secondary).frame(minWidth: 42)
-                        Text(temp(d.temperature_2m_max[i])).bold().frame(minWidth: 42)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .monospacedDigit().frame(minHeight: 51).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(i == day ? accent : .primary)
+                Divider().overlay(.white.opacity(0.1))
+                weekRow(i)
             }
-        }.padding(.vertical, 18)
+        }.weatherPanel()
+    }
+
+    private func weekRow(_ i: Int) -> some View {
+        let d = data.daily
+        let low = d.temperature_2m_min[i], high = d.temperature_2m_max[i]
+        let minT = d.temperature_2m_min.prefix(7).min() ?? low
+        let maxT = d.temperature_2m_max.prefix(7).max() ?? high
+        let span = max(1, maxT-minT)
+        let title = i == 0 ? "Today" : formatted(d.time[i], "EEE")
+        return Button {
+            day = i
+            selected = i == 0 ? nil : hours.first(where: { formatted(data.hourly.time[$0], "HH") == "12" }) ?? hours.first
+        } label: {
+            HStack(spacing: 6) {
+                Text(title).fontWeight(.semibold).frame(minWidth: 47, alignment: .leading)
+                VStack(spacing: 0) {
+                    WeatherArt(code: d.weather_code[i]).frame(width: 32,height: 32)
+                    if d.precipitation_probability_max[i] >= 15 {
+                        Text("\(d.precipitation_probability_max[i])%").font(.caption2.bold()).foregroundStyle(.cyan)
+                    }
+                }.frame(minWidth: 38)
+                Text(temp(low)).foregroundStyle(.white.opacity(0.75)).frame(minWidth: 37)
+                GeometryReader { g in
+                    let width = g.size.width
+                    Capsule().fill(.black.opacity(0.19))
+                    Capsule().fill(LinearGradient(colors: [.cyan,.yellow,.orange], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(4,width * (high-low)/span))
+                        .offset(x: width * (low-minT)/span)
+                }.frame(height: 6)
+                Text(temp(high)).bold().frame(minWidth: 37)
+                Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.white.opacity(0.55))
+            }.monospacedDigit().frame(minHeight: 58).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityLabel("\(title), \(temp(low)) to \(temp(high)), \(d.precipitation_probability_max[i])% precipitation")
+        .accessibilityHint("See this day’s hours")
     }
 
     private var measurements: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text("Details").font(.title2.bold())
+            Label("Details · " + formatted(sky.time.timeIntervalSince1970,"EEE h a"),systemImage:"wind").weatherTitle().padding(.top, 11)
+            Divider()
             LabeledContent("Humidity", value: "\(sky.humidity)%")
             LabeledContent("Wind speed", value: wind)
             LabeledContent("UV index", value: sky.uv.formatted(.number.precision(.fractionLength(1))))
-            LabeledContent("Sunrise", value: formatted(data.daily.sunrise[displayDay], "HH:mm"))
-            LabeledContent("Sunset", value: formatted(data.daily.sunset[displayDay], "HH:mm"))
-        }.padding(.vertical, 18)
+            LabeledContent("Sunrise", value: formatted(data.daily.sunrise[displayDay], "h:mm a"))
+            LabeledContent("Sunset", value: formatted(data.daily.sunset[displayDay], "h:mm a"))
+        }.weatherPanel()
+    }
+}
+
+private extension View {
+    func weatherTitle() -> some View {
+        font(.caption.bold()).textCase(.uppercase).tracking(0.8).foregroundStyle(.white.opacity(0.86))
+    }
+    func weatherPanel() -> some View {
+        padding(.horizontal, 16).padding(.bottom, 13).padding(.top, 4)
+            .background(Color(red: 0.035, green: 0.057, blue: 0.16).opacity(0.52),
+                        in: RoundedRectangle(cornerRadius: 24,style:.continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24,style:.continuous).stroke(.white.opacity(0.13),lineWidth: 1))
     }
 }

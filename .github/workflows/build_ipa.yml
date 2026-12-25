@@ -102,6 +102,7 @@ jobs:
           cd build
           zip -9qr Horizon-Unsigned.ipa Payload
           unzip -tq Horizon-Unsigned.ipa
+          test -f Payload/Horizon.app/PlugIns/HorizonWidgets.appex/HorizonWidgets
           test ! -e Payload/Horizon.app/embedded.mobileprovision
           test ! -d Payload/Horizon.app/_CodeSignature
           cd ..

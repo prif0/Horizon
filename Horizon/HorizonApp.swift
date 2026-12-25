@@ -2,7 +2,13 @@ import SwiftUI
 
 @main
 struct HorizonApp: App {
-    var body: some Scene { WindowGroup { Home() } }
+    @UIApplicationDelegateAdaptor(AlertDelegate.self) var delegate
+    var body: some Scene {
+        WindowGroup { Home() }
+            .backgroundTask(.appRefresh("dev.ipavault.horizon.weather")) {
+                await AlertCenter.shared.backgroundCheck()
+            }
+    }
 }
 
 struct Home: View {
@@ -11,8 +17,12 @@ struct Home: View {
     @AppStorage("fahrenheit") private var fahrenheit = Locale.current.measurementSystem == .us
     @State private var forecast: Forecast?
     @State private var problem: String?
-    @State private var showPlaces = false
-    @State private var showRadar = false
+    enum Panel: String, Identifiable {
+        case radar, alerts, places, settings
+        var id: String { rawValue }
+    }
+    @State private var panel: Panel?
+    @StateObject private var alerts = AlertCenter.shared
     @State private var reload = 0
     @State private var preview: Int?
     @AppStorage("skin") private var skin = "Sky"
@@ -23,52 +33,28 @@ struct Home: View {
         return forecast.sky(preview.flatMap { forecast.hourly.time.indices.contains($0) ? $0 : nil })
     }
 
-    private var night: Bool { skin == "Ink" || (skin == "Sky" && scene?.daylight == false) }
-
-    private var paper: Color {
-        if night { return Color(red: 0.075, green: 0.08, blue: 0.15) }
-        guard skin == "Sky", let scene else { return Color(red: 0.97, green: 0.96, blue: 0.92) }
-        switch scene.code {
-        case 0...1: return Color(red: 1, green: 0.85, blue: 0.23)
-        case 2...48: return Color(red: 0.77, green: 0.87, blue: 0.99)
-        case 71...77, 85, 86: return Color(red: 0.86, green: 0.96, blue: 1)
-        case 95...99: return Color(red: 0.79, green: 0.75, blue: 1)
-        default: return Color(red: 0.53, green: 0.8, blue: 0.96)
-        }
+    private var palette: [Color] {
+        if skin == "Ink" { return [.black,Color(red: 0.15,green: 0.15,blue: 0.2),.black] }
+        if skin == "Paper" { return [Color(red: 0.5,green: 0.2,blue: 0.08),Color(red: 0.77,green: 0.34,blue: 0.16),Color(red: 0.45,green: 0.18,blue: 0.09)] }
+        return scene?.palette ?? [.indigo,.blue,.indigo]
     }
+    private var active: [Bulletin] { alerts.reportFor == place ? alerts.report.current : [] }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 14) {
-                    Button { showPlaces = true } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "location.fill").font(.caption)
-                            Text(place.name).font(.headline).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.caption.bold())
-                        }.frame(minHeight: 44)
-                    }.accessibilityHint("Choose a city or use your location")
-                    Spacer(minLength: 0)
-                    Button { showRadar = true } label: {
-                        Label("Radar", systemImage: "dot.radiowaves.left.and.right")
-                            .font(.subheadline.bold()).frame(minHeight: 44)
-                    }
-                    Button(fahrenheit ? "°F" : "°C") { fahrenheit.toggle() }
-                        .font(.headline).frame(width: 44, height: 44)
-                        .background(.primary.opacity(0.08), in: Circle())
-                        .accessibilityHint("Change temperature and wind units")
-                }.padding(.horizontal, 18).padding(.vertical, 6)
+                header
                 if let forecast {
-                    ForecastView(data: forecast, fahrenheit: fahrenheit, problem: problem, selected: $preview, skin: $skin) {
-                        reload += 1
-                    }
-                    .id(place.id)
-                    .environment(\.timeZone, forecast.zone)
+                    ForecastView(data: forecast, fahrenheit: fahrenheit, problem: problem,
+                                 selected: $preview, bulletin: active.first,
+                                 openAlert: { panel = .alerts }, reload: { reload += 1 })
+                        .id(place.id)
+                        .environment(\.timeZone, forecast.zone)
                 } else if let problem {
                     ContentUnavailableView {
                         Label("Forecast unavailable", systemImage: "cloud.slash")
                     } description: { Text(problem) } actions: {
-                        Button("Retry") { reload += 1 }.buttonStyle(.borderedProminent)
+                        Button("Retry") { reload += 1 }.buttonStyle(.bordered)
                     }
                 } else {
                     Spacer()
@@ -76,30 +62,140 @@ struct Home: View {
                     Spacer()
                 }
             }
-            .foregroundStyle(.primary)
-            .background(paper.ignoresSafeArea())
-            .tint(.primary)
-            .preferredColorScheme(night ? .dark : .light)
-            .sheet(isPresented: $showPlaces) {
-                Cities { selected in
-                    if selected != place {
-                        preview = nil
-                        forecast = nil
-                        problem = nil
-                        place = selected
-                        if selected.name != "My location" {
-                            UserDefaults.standard.set(try? JSONEncoder().encode(selected), forKey: "city")
-                        }
-                    } else { reload += 1 }
-                }
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+            .background {
+                LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
             }
-            .sheet(isPresented: $showRadar) { Radar(place: place) }
+            .foregroundStyle(.white)
+            .tint(.white)
+            .sheet(item: $panel) { item in
+                Group {
+                    switch item {
+                    case .places: Cities(select: choose)
+                    case .radar: Radar(place: place)
+                    case .alerts: AlertsView(place: place, forecast: forecast, alerts: alerts)
+                    case .settings: settings
+                    }
+                }.tint(.cyan)
+            }
             .task(id: "\(place.id)-\(reload)") { await refresh() }
-            .onChange(of: phase) { _, value in
-                if value == .active, let forecast, Date().timeIntervalSince1970 - forecast.current.time > 1800 {
-                    reload += 1
+            .task(id: "\(place.id)-\(phase)-\(reload)") {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    await alerts.load(place)
+                    if let monitored = alerts.monitored, monitored != place {
+                        await alerts.backgroundCheck()
+                    }
+                    do { try await Task.sleep(for: .seconds(180)) } catch { return }
+                    if let forecast, Date().timeIntervalSince1970 - forecast.current.time > 1800 {
+                        reload += 1
+                        return
+                    }
                 }
             }
+            .onChange(of: phase) { _, value in
+                if value == .background { alerts.schedule() }
+                if value == .active, let forecast, Date().timeIntervalSince1970 - forecast.current.time > 1800 { reload += 1 }
+            }
+            .onOpenURL { url in
+                if let city = Place(link: url) { panel = nil; choose(city) }
+            }
+            .onAppear { handleAlert() }
+            .onReceive(NotificationCenter.default.publisher(for: .showBulletin)) { _ in handleAlert() }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func handleAlert() {
+        if let location = AlertDelegate.openPlace {
+            AlertDelegate.openPlace = nil
+            choose(location)
+            panel = .alerts
+        }
+    }
+
+    private func choose(_ selected: Place) {
+        if selected != place {
+            preview = nil
+            forecast = nil
+            problem = nil
+            place = selected
+            if selected.name != "My location" {
+                UserDefaults.standard.set(try? JSONEncoder().encode(selected), forKey: "city")
+            }
+        } else { reload += 1 }
+    }
+
+    private var header: some View {
+        HStack {
+            Button(fahrenheit ? "°F" : "°C") { fahrenheit.toggle() }
+                .font(.headline).frame(width: 44,height: 44)
+                .background(.white.opacity(0.12), in: Circle())
+                .accessibilityHint("Change temperature and wind units")
+            Spacer(minLength: 8)
+            Button { panel = .places } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: place.name == "My location" ? "location.fill" : "mappin").font(.caption.bold())
+                    Text(place.shortName).font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                    Image(systemName: "chevron.down").font(.caption.bold())
+                }.frame(minHeight: 44)
+            }.accessibilityHint("Select a city")
+            Spacer(minLength: 8)
+            Button { panel = .settings } label: {
+                Image(systemName: "ellipsis").font(.headline.bold()).frame(width: 44,height: 44)
+                    .background(.white.opacity(0.12), in: Circle())
+            }.accessibilityLabel("Weather settings")
+        }.padding(.horizontal, 20).padding(.vertical, 5).frame(maxWidth: 680)
+    }
+
+    private var dock: some View {
+        HStack(spacing: 0) {
+            dockButton("Radar", "map.fill", .radar)
+            dockButton("Alerts", active.isEmpty ? "bell.fill" : "exclamationmark.triangle.fill", .alerts)
+                .foregroundStyle(active.isEmpty ? Color.white : .yellow)
+            dockButton("Places", "list.bullet", .places)
+        }
+        .padding(5)
+        .modifier(DockGlass())
+        .frame(maxWidth: 440)
+        .padding(.horizontal, 22).padding(.vertical, 5)
+    }
+
+    private func dockButton(_ text: String, _ icon: String, _ item: Panel) -> some View {
+        Button { panel = item } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.headline)
+                Text(text).font(.caption2.weight(.semibold))
+            }.frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var settings: some View {
+        NavigationStack {
+            Form {
+                Picker("Temperature", selection: $fahrenheit) {
+                    Text("°C · km/h").tag(false)
+                    Text("°F · mph").tag(true)
+                }
+                Picker("Appearance", selection: $skin) {
+                    Text("Weather").tag("Sky")
+                    Text("Sunset").tag("Paper")
+                    Text("Ink").tag("Ink")
+                }
+                Section("Widgets") {
+                    Text("Add Horizon from the Home Screen or Lock Screen widget gallery. Edit each widget to choose its own city and units. Tap it to open that city.")
+                }
+                Section("Weather alerts") {
+                    Text("Open Alerts to check official U.S. bulletins and turn on notifications for one place. iOS controls background refresh.")
+                }
+                Section {
+                    Text("City searches and forecasts use Open-Meteo. Alert checks send the selected coordinates to the National Weather Service. Radar uses Apple Maps and RainViewer.")
+                } footer: { Text("Horizon 2.0") }
+            }
+            .navigationTitle("Weather settings")
+            .toolbar { Button("Done") { panel = nil } }
         }
     }
 
@@ -129,6 +225,15 @@ struct Home: View {
         }
     }
     struct Snapshot: Codable { let place: Place; let forecast: Forecast }
+}
+
+private struct DockGlass: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @ViewBuilder func body(content: Content) -> some View {
+        if opaque { content.background(Color.black, in: Capsule()) }
+        else if #available(iOS 26.0, *) { content.glassEffect(.regular, in: Capsule()) }
+        else { content.background(.regularMaterial, in: Capsule()) }
+    }
 }
 
 struct Cities: View {
